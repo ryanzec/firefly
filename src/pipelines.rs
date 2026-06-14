@@ -165,6 +165,10 @@ bitflags::bitflags! {
         const TONEMAP_METHOD_SOMEWHAT_BORING_DISPLAY_TRANSFORM = 5 << Self::TONEMAP_METHOD_SHIFT_BITS;
         const TONEMAP_METHOD_TONY_MC_MAPFACE    = 6 << Self::TONEMAP_METHOD_SHIFT_BITS;
         const TONEMAP_METHOD_BLENDER_FILMIC     = 7 << Self::TONEMAP_METHOD_SHIFT_BITS;
+        const LIGHT_BLEND_RESERVED_BITS         = Self::LIGHT_BLEND_MASK_BITS << Self::LIGHT_BLEND_SHIFT_BITS;
+        const LIGHT_BLEND_MAX                   = 0 << Self::LIGHT_BLEND_SHIFT_BITS;
+        const LIGHT_BLEND_ADDITIVE              = 1 << Self::LIGHT_BLEND_SHIFT_BITS;
+        const LIGHT_BLEND_SCREEN                = 2 << Self::LIGHT_BLEND_SHIFT_BITS;
         const COMBINE_LIGHTMAPS                 = 1 << 31;
         const LIGHTMAP_FILTERING                = 1 << 30;
     }
@@ -176,6 +180,9 @@ impl LightPipelineKey {
     const TONEMAP_METHOD_MASK_BITS: u32 = 0b111;
     const TONEMAP_METHOD_SHIFT_BITS: u32 =
         Self::MSAA_SHIFT_BITS - Self::TONEMAP_METHOD_MASK_BITS.count_ones();
+    // light blend mode occupies two free low bits (3..=4)
+    const LIGHT_BLEND_MASK_BITS: u32 = 0b11;
+    const LIGHT_BLEND_SHIFT_BITS: u32 = 3;
 
     #[inline]
     pub const fn from_msaa_samples(msaa_samples: u32) -> Self {
@@ -247,6 +254,31 @@ impl SpecializedRenderPipeline for LightmapCreationPipeline {
             false => TextureFormat::bevy_default(),
         };
 
+        // how overlapping lights accumulate into the lightmap, driven by FireflyConfig::light_blend.
+        // Max (default) is bounded and never blows out but seams where equal lights overlap;
+        // Additive (src + dst) is seam-free but can exceed 1.0 (needs HDR + tonemapping);
+        // Screen (src + dst*(1-src) == 1-(1-src)(1-dst)) is seam-free and self-limits to <=1.0.
+        let blend_mode = key.intersection(LightPipelineKey::LIGHT_BLEND_RESERVED_BITS);
+        let color_blend = if blend_mode == LightPipelineKey::LIGHT_BLEND_ADDITIVE {
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Add,
+            }
+        } else if blend_mode == LightPipelineKey::LIGHT_BLEND_SCREEN {
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::OneMinusSrc,
+                operation: BlendOperation::Add,
+            }
+        } else {
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Max,
+            }
+        };
+
         RenderPipelineDescriptor {
             label: Some(Cow::Borrowed("lightmap creation pipeline")),
             layout: vec![self.lut_layout.clone(), self.layout.clone()],
@@ -256,11 +288,7 @@ impl SpecializedRenderPipeline for LightmapCreationPipeline {
                 targets: vec![Some(ColorTargetState {
                     format,
                     blend: Some(BlendState {
-                        color: BlendComponent {
-                            src_factor: BlendFactor::One,
-                            dst_factor: BlendFactor::One,
-                            operation: BlendOperation::Max,
-                        },
+                        color: color_blend,
                         alpha: BlendComponent::REPLACE,
                     }),
                     write_mask: ColorWrites::ALL,

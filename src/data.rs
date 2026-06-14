@@ -108,10 +108,39 @@ pub struct FireflyConfig {
     /// imprecise z-sorting and normal maps since bevy's f32s will be limited to f16 precision.
     ///
     /// Enabling this fixes those precision issues; however, it will prevent your app
-    /// from running on web.    
+    /// from running on web.
     ///
     /// **Default**: false.
     pub enable_32bit_stencils: bool,
+
+    /// How overlapping lights are combined while the lightmap is built.
+    ///
+    /// **Default:** [Max](LightBlend::Max).
+    pub light_blend: LightBlend,
+}
+
+/// Controls the blend operation used to accumulate overlapping lights into the lightmap.
+///
+/// **Default:** [Max](LightBlend::Max).
+#[derive(Clone, Copy, Reflect, Default, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum LightBlend {
+    /// Each pixel takes the brightest overlapping light (`max(a, b)`).
+    ///
+    /// The lightmap stays bounded by the brightest single light and can never blow out, but
+    /// two equal lights that overlap leave a visible gradient-crease seam along their midline.
+    #[default]
+    Max,
+    /// Overlapping lights sum (`a + b`).
+    ///
+    /// Physically correct and seam-free, but the accumulated value can exceed `1.0` and blow
+    /// out unless the view is HDR with tonemapping enabled (so the excess is rolled off).
+    Additive,
+    /// Overlapping lights are combined with a screen blend (`1 - (1 - a)(1 - b)`).
+    ///
+    /// Seam-free like [Additive](LightBlend::Additive) but self-limits to `1.0`, so it never
+    /// blows out and needs no HDR/tonemapping. Assumes light values stay within `[0, 1]`.
+    Screen,
 }
 
 /// Specifies how multiple textures will be combined.
@@ -179,6 +208,7 @@ impl Default for FireflyConfig {
             lightmap_size: LightmapSize::Window,
             lightmap_filtering: true,
             enable_32bit_stencils: false,
+            light_blend: LightBlend::default(),
         }
     }
 }

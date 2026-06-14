@@ -33,7 +33,7 @@ use crate::{
     LightBatchSetKey,
     buffers::{BinBuffers, BufferIndex},
     change::Changes,
-    data::ExtractedCombineLightmapTo,
+    data::{ExtractedCombineLightmapTo, FireflyConfig, LightBlend},
     phases::LightmapPhase,
     pipelines::{LightPipelineKey, LightmapCreationPipeline},
     visibility::VisibilityTimer,
@@ -370,12 +370,13 @@ fn queue_lights(
         Option<&Tonemapping>,
         Option<&DebandDither>,
         Option<&ExtractedCombineLightmapTo>,
+        Option<&FireflyConfig>,
     )>,
     pipeline_cache: Res<PipelineCache>,
 ) {
     let draw_lightmap_function = light_draw_functions.read().id::<DrawLightmap>();
 
-    for (view, visible_entities, msaa, tonemapping, dither, combined_lightmap) in &views {
+    for (view, visible_entities, msaa, tonemapping, dither, combined_lightmap, config) in &views {
         let Some(lightmap_phase) = lightmap_phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -412,6 +413,12 @@ fn queue_lights(
                 view_key |= LightPipelineKey::DEBAND_DITHER;
             }
         }
+
+        view_key |= match config.map(|config| config.light_blend).unwrap_or_default() {
+            LightBlend::Max => LightPipelineKey::LIGHT_BLEND_MAX,
+            LightBlend::Additive => LightPipelineKey::LIGHT_BLEND_ADDITIVE,
+            LightBlend::Screen => LightPipelineKey::LIGHT_BLEND_SCREEN,
+        };
 
         let pipeline = pipelines.specialize(&pipeline_cache, &pipeline, view_key);
 
